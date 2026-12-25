@@ -12,6 +12,7 @@ import {
 
 export function spawnParticles(state, x, y, count, color, speed = 90, life = 0.7, size = 4, kind = 'spark') {
   for (let i = 0; i < count; i++) {
+    if (state.particles.length >= 140) state.particles.shift();
     const a = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.6;
     const sp = speed * (0.45 + Math.random() * 0.85);
     state.particles.push({
@@ -151,6 +152,7 @@ export function updatePlayerAndVehicles(state, input, dt, timeSec, sound) {
 
   if (player.mode === 'walk') {
     let speed = wantsSprint ? 265 : 185;
+    if (state.swiftBoots) speed *= 1.16;
     if (player.onRoad) speed *= 1.3;
     if (player.isMoving) {
       const res = tryMoveEntity(player.x, player.y, ix * speed * dt, iy * speed * dt, isWalkableLand);

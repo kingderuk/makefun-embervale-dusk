@@ -7,6 +7,9 @@ export class SoundEngine {
     this.unlocked = false;
     this.lastStepAt = 0;
     this.lastBirdAt = 0;
+    this.rainGain = null;
+    this.rainSource = null;
+    this.rainTarget = 0;
   }
 
   unlock() {
@@ -19,10 +22,52 @@ export class SoundEngine {
     if (!this.ctx) this.ctx = new AudioCtx();
     if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
     this.unlocked = true;
+    this._initRainLoop();
+  }
+
+  _initRainLoop() {
+    try {
+      if (!this.ctx || this.rainSource) return;
+      const len = this.ctx.sampleRate * 2;
+      const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      let last = 0;
+      for (let i = 0; i < len; i++) {
+        const white = Math.random() * 2 - 1;
+        last = (last + 0.04 * white) / 1.04;
+        data[i] = last * 2.8;
+      }
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.value = 1100;
+      filter.Q.value = 0.6;
+      const gain = this.ctx.createGain();
+      gain.gain.value = 0.0001;
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.ctx.destination);
+      src.start();
+      this.rainSource = src;
+      this.rainGain = gain;
+      this.setRainVolume(this.rainTarget);
+    } catch {
+      // Ignore WebAudio rain init failures
+    }
+  }
+
+  setRainVolume(intensity) {
+    this.rainTarget = intensity;
+    if (!this.ctx || !this.rainGain) return;
+    const target = this.muted ? 0.0001 : Math.max(0.0001, intensity * 0.045);
+    this.rainGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.25);
   }
 
   toggleMute() {
     this.muted = !this.muted;
+    this.setRainVolume(this.rainTarget);
     return this.muted;
   }
 
@@ -94,6 +139,27 @@ export class SoundEngine {
   playHeal() {
     this.playTone(587.33, 0.12, { type: 'sine', gain: 0.07 });
     this.playTone(880, 0.18, { type: 'sine', gain: 0.07, delay: 0.07 });
+  }
+
+  playSwing() {
+    this.playTone(340, 0.11, { type: 'triangle', gain: 0.06, slideTo: 160 });
+  }
+
+  playWolfFlee() {
+    this.playTone(460, 0.12, { type: 'triangle', gain: 0.06, slideTo: 290 });
+    this.playTone(320, 0.14, { type: 'sine', gain: 0.05, delay: 0.07, slideTo: 190 });
+  }
+
+  playQuestComplete() {
+    const notes = [523.25, 659.25, 783.99, 1046.5];
+    notes.forEach((f, i) => {
+      this.playTone(f, 0.24, { type: 'triangle', gain: 0.09, delay: i * 0.07 });
+    });
+  }
+
+  playPickup() {
+    this.playTone(622.25, 0.1, { type: 'sine', gain: 0.07 });
+    this.playTone(880, 0.14, { type: 'triangle', gain: 0.07, delay: 0.05 });
   }
 
   playStep(mode, nowMs) {

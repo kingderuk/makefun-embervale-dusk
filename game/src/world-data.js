@@ -149,6 +149,99 @@ export const LANDMARKS = [
     beaconId: 'snowcap',
     icon: 'peak',
   },
+  {
+    id: 'stones',
+    name: 'Whispering Stones',
+    subtitle: 'Ancient Rune Circle',
+    x: 290,
+    y: 1520,
+    radius: 160,
+    beaconId: null,
+    icon: 'stones',
+  },
+  {
+    id: 'waterfall',
+    name: 'Silverveil Falls',
+    subtitle: 'Rainbow Cascade',
+    x: 1460,
+    y: 880,
+    radius: 195,
+    beaconId: null,
+    icon: 'waterfall',
+  },
+  {
+    id: 'watchtower',
+    name: 'Old Watchtower',
+    subtitle: 'Ivy Bay Overlook',
+    x: 1740,
+    y: 945,
+    radius: 165,
+    beaconId: null,
+    icon: 'watchtower',
+  },
+  {
+    id: 'grotto',
+    name: 'Crystal Grotto',
+    subtitle: 'Glowing Cavern',
+    x: 780,
+    y: 825,
+    radius: 170,
+    beaconId: null,
+    icon: 'grotto',
+  },
+];
+
+export const VILLAGE_WELL = { x: 860, y: 1425, radius: 58 };
+
+export const BERRY_BUSHES = [
+  { id: 'b1', x: 605, y: 1475 },
+  { id: 'b2', x: 430, y: 1365 },
+  { id: 'b3', x: 685, y: 1845 },
+  { id: 'b4', x: 1355, y: 985 },
+  { id: 'b5', x: 1995, y: 1645 },
+  { id: 'b6', x: 2520, y: 1560 },
+  { id: 'b7', x: 1185, y: 695 },
+];
+
+export const SUNPETALS = [
+  { id: 'sp1', x: 1880, y: 1775 },
+  { id: 'sp2', x: 2040, y: 1860 },
+  { id: 'sp3', x: 2150, y: 1665 },
+  { id: 'sp4', x: 2290, y: 1710 },
+  { id: 'sp5', x: 2420, y: 1885 },
+  { id: 'sp6', x: 2510, y: 1730 },
+  { id: 'sp7', x: 2110, y: 1940 },
+];
+
+export const SECRETS = [
+  { id: 'waterfall_chest', name: 'Hidden Falls Chest', x: 1392, y: 892, kind: 'chest', rewardScore: 200 },
+  { id: 'island_chest', name: 'Island Sunken Chest', x: 2255, y: 1195, kind: 'chest', rewardScore: 200 },
+  { id: 'stones_moonstone', name: 'Moonstone Relic', x: 290, y: 1520, kind: 'relic', rewardScore: 150 },
+  { id: 'grotto_crystal', name: 'Luminous Geode', x: 780, y: 848, kind: 'crystal', rewardScore: 150 },
+];
+
+export const SIDE_QUESTS = [
+  {
+    id: 'parcel',
+    giverId: 'bram',
+    title: 'Parcel for Gull Harbor',
+    desc: 'Deliver Mayor Bram\'s sealed supply parcel to Sailor Mae at Gull Harbor.',
+    rewardText: '+150 pts & Swift Boots',
+  },
+  {
+    id: 'sunpetals',
+    giverId: 'mae',
+    title: 'Sunpetals for Lanterns',
+    desc: 'Gather 5 glowing Sunpetals in the Sunflower Fields and return to Sailor Mae.',
+    rewardText: '+250 pts & Bright Lantern Upgrade',
+  },
+  {
+    id: 'wolves_lamb',
+    giverId: 'pip',
+    title: 'Wolves & the Lost Lamb',
+    desc: 'Drive off 3 Pinewood wolves (Space/F) & lead Pip\'s Lost Lamb back to Windmill Hill.',
+    rewardText: '+300 pts & +1 Max Heart',
+  },
 ];
 
 export const BEACONS = [
@@ -178,29 +271,77 @@ export const VILLAGERS = [
   {
     id: 'bram',
     name: 'Mayor Bram',
+    role: 'Village Mayor',
     x: 940,
     y: 1465,
     hatColor: '#c94c38',
     coatColor: '#3a7866',
     line: 'Press E near the horse cart to ride fast along the Lantern Road!',
+    dialog: {
+      offer: [
+        'Welcome, traveler! The valley\'s 5 Lantern Beacons have gone dark, and folks are worried.',
+        'Could you also carry this sealed Supply Parcel east across the bridge to Sailor Mae at Gull Harbor? You\'ll earn Swift Boots!',
+      ],
+      active: [
+        'Sailor Mae is waiting at Gull Harbor pier, east across the Stone Bridge. Safe travels!',
+      ],
+      done: [
+        'Word reached me that Gull Harbor received the parcel! Take my horse cart whenever you need speed.',
+      ],
+    },
   },
   {
     id: 'pip',
     name: 'Miller Pip',
+    role: 'Windmill Keeper',
     x: 470,
     y: 1270,
     hatColor: '#d99b26',
     coatColor: '#6f8f4e',
     line: 'The breeze turns my sails, and beacons guide travelers home!',
+    dialog: {
+      offer: [
+        'Oh, thank goodness you\'re here! Bold wolves crept up from Pinewood Forest and scared my little spotted lamb!',
+        'Swing your lantern-staff (Space or F) to chase off 3 wolves, then press E by my Lost Lamb near Pinewood to lead it home!',
+      ],
+      active: [
+        'The wolves prowl the northern edge of Pinewood Forest south of here. Drive off 3 and bring my Lost Lamb safely back!',
+      ],
+      ready: [
+        'My little lamb is safe and sound, and the wolves have fled back to the deep woods! Bless your brave heart!',
+      ],
+      done: [
+        'Look at the flock grazing happily again! Rest by the village well or snack on berries whenever your hearts run low.',
+      ],
+    },
   },
   {
     id: 'mae',
     name: 'Sailor Mae',
+    role: 'Harbor Keeper',
     x: 2710,
     y: 1452,
     hatColor: '#2d6ea3',
     coatColor: '#e2a33a',
     line: 'Hop in my sailboat (E) to reach Treasure Island out in Gull Bay!',
+    dialog: {
+      parcelDeliver: [
+        'Ahoy! Mayor Bram\'s Supply Parcel! Just what the harbor needed — here, lace on these Swift Boots for the road!',
+      ],
+      offer: [
+        'Say, with night falling fast across Gull Bay, our harbor lanterns are running low on golden oil.',
+        'Gather 5 glowing Sunpetals in the Sunflower Fields just south of here and bring them back — I\'ll upgrade your lantern!',
+      ],
+      active: [
+        'Sunpetals shimmer bright gold among the Sunflower Fields south of the harbor road. Five will do nicely!',
+      ],
+      ready: [
+        'Five radiant Sunpetals! Let me pour their golden oil into your lantern — it\'ll shine twice as far in the dark!',
+      ],
+      done: [
+        'Your upgraded lantern gleams like a lighthouse! Hop in my sailboat (E) anytime to visit Treasure Island.',
+      ],
+    },
   },
 ];
 
@@ -360,6 +501,8 @@ export function isWalkableLand(x, y) {
   if (x < 45 || x > WORLD_WIDTH - 45 || y < 45 || y > WORLD_HEIGHT - 45) return false;
   if (isWater(x, y)) return false;
   if (isMountain(x, y)) return false;
+  if (Math.hypot(x - VILLAGE_WELL.x, y - VILLAGE_WELL.y) < 24) return false;
+  if (Math.hypot(x - 1740, y - 945) < 30) return false; // Old Watchtower ruin base
   for (const b of BUILDINGS) {
     const hw = b.w * 0.46;
     const hh = b.h * 0.42;
@@ -517,17 +660,134 @@ export function createClouds() {
 export function createBirds() {
   const rng = createRng(4412);
   const birds = [];
-  for (let i = 0; i < 14; i++) {
+  // 4 small flocks of 3 birds + 5 coastal gulls
+  const flockCenters = [
+    [680, 1280, 38, 6],
+    [1380, 1460, -40, 8],
+    [2060, 1660, 36, -6],
+    [980, 1920, 42, -5],
+  ];
+  for (const [fx, fy, vx, vy] of flockCenters) {
+    for (let j = 0; j < 3; j++) {
+      birds.push({
+        x: fx + (j === 0 ? 0 : j === 1 ? -18 : -20),
+        y: fy + (j === 0 ? 0 : j === 1 ? -12 : 12),
+        vx,
+        vy,
+        phase: rng() * Math.PI * 2,
+        isGull: false,
+      });
+    }
+  }
+  for (let i = 0; i < 6; i++) {
     birds.push({
-      x: 200 + rng() * (WORLD_WIDTH - 400),
-      y: 350 + rng() * (WORLD_HEIGHT - 700),
-      vx: (rng() < 0.5 ? -1 : 1) * (35 + rng() * 25),
+      x: 2050 + rng() * 1100,
+      y: 980 + rng() * 750,
+      vx: (rng() < 0.5 ? -1 : 1) * (34 + rng() * 22),
       vy: (rng() - 0.5) * 14,
       phase: rng() * Math.PI * 2,
-      isGull: i >= 9,
+      isGull: true,
     });
   }
   return birds;
+}
+
+export function createWolves() {
+  const spots = [
+    [455, 1875],
+    [665, 1910],
+    [540, 2005],
+    [390, 2120],
+    [710, 2145],
+  ];
+  return spots.map(([x, y], i) => ({
+    id: `w${i}`,
+    homeX: x,
+    homeY: y,
+    x,
+    y,
+    vx: 0,
+    vy: 0,
+    facingX: i % 2 === 0 ? 1 : -1,
+    hp: 3,
+    maxHp: 3,
+    state: 'patrol', // patrol | chase | flee
+    fleeTimer: 0,
+    hitFlash: 0,
+    phase: i * 1.4,
+    countedDriven: false,
+  }));
+}
+
+export function createSheep() {
+  const spots = [
+    [535, 1295],
+    [415, 1320],
+    [755, 1525],
+    [995, 1520],
+  ];
+  return spots.map(([x, y], i) => ({
+    id: `s${i}`,
+    homeX: x,
+    homeY: y,
+    x,
+    y,
+    facingX: i % 2 === 0 ? 1 : -1,
+    phase: i * 1.7,
+    isLost: false,
+  }));
+}
+
+export function createButterflies() {
+  const rng = createRng(8821);
+  const colors = ['#ff9f43', '#54a0ff', '#ffe047', '#ff6b81'];
+  const list = [];
+  for (let i = 0; i < 16; i++) {
+    const inFields = i < 10;
+    const x = inFields ? 1820 + rng() * 720 : 660 + rng() * 400;
+    const y = inFields ? 1620 + rng() * 380 : 1380 + rng() * 240;
+    list.push({
+      homeX: x,
+      homeY: y,
+      x,
+      y,
+      color: colors[i % colors.length],
+      phase: rng() * Math.PI * 2,
+      radius: 26 + rng() * 22,
+    });
+  }
+  return list;
+}
+
+export function createFish() {
+  return [
+    { x: 1960, y: 1180, timer: 1.2, phase: 0.4 },
+    { x: 2420, y: 1260, timer: 2.8, phase: 1.7 },
+    { x: 2890, y: 1580, timer: 0.6, phase: 2.9 },
+    { x: 1460, y: 1320, timer: 3.4, phase: 4.1 },
+  ];
+}
+
+export function createFireflies() {
+  const rng = createRng(3319);
+  const list = [];
+  // 14 around Whispering Stones, 10 around Lantern Village / Castle meadow
+  for (let i = 0; i < 24; i++) {
+    const atStones = i < 14;
+    const cx = atStones ? 290 : 860;
+    const cy = atStones ? 1520 : 1490;
+    const rad = atStones ? 110 : 280;
+    const a = rng() * Math.PI * 2;
+    const r = 20 + rng() * rad;
+    list.push({
+      homeX: cx + Math.cos(a) * r,
+      homeY: cy + Math.sin(a) * r,
+      phase: rng() * Math.PI * 2,
+      speed: 0.7 + rng() * 0.9,
+      atStones,
+    });
+  }
+  return list;
 }
 
 // Compute a clean path of golden route dots from start (x1,y1) to target (x2,y2)

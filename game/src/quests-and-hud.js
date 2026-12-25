@@ -8,6 +8,8 @@ import {
   DOCKS,
   LANDMARKS,
   ROAD_PATHS,
+  SECRETS,
+  SIDE_QUESTS,
   STONE_BRIDGE,
   VILLAGERS,
   WORLD_HEIGHT,
@@ -19,6 +21,16 @@ import {
   riverCenterX,
 } from './world-data.js';
 import { spawnParticles, toggleVehicle } from './player-and-vehicles.js';
+import {
+  advanceDialog,
+  formatClock,
+  getActiveSideQuestLine,
+  getDayPhase,
+  getNearbyExtraPrompt,
+  getVillagerQuestMarker,
+  openVillagerDialog,
+  tryWorldInteract,
+} from './systems.js';
 
 const MAP_PINE_SPOTS = (() => {
   const rng = createRng(4109);
@@ -109,6 +121,9 @@ export function updateQuestsAndPickups(state, dt, sound) {
 }
 
 export function handleInteract(state, sound) {
+  if (state.dialog) {
+    return advanceDialog(state, sound);
+  }
   const { player } = state;
 
   // 1. Light nearby unlit beacon
@@ -135,21 +150,23 @@ export function handleInteract(state, sound) {
     }
   }
 
-  // 2. Talk to nearby villager
+  // 2. Talk to nearby villager (opens dialog box + quest chain)
   for (const v of VILLAGERS) {
     if (Math.hypot(player.x - v.x, player.y - v.y) < 78) {
-      state.activeVillagerId = v.id;
-      state.talkTimer = 4.5;
-      sound.playTalk();
+      openVillagerDialog(state, v, sound);
       return true;
     }
   }
 
-  // 3. Ride/dismount cart or sailboat
+  // 3. Secrets, Lost Lamb, Village Well, Berry Bushes
+  if (tryWorldInteract(state, sound)) return true;
+
+  // 4. Ride/dismount cart or sailboat
   return toggleVehicle(state, sound);
 }
 
 function getNearbyActionPrompt(state) {
+  if (state.dialog) return null;
   const { player, cart, boat } = state;
   for (const bc of BEACONS) {
     if (!state.litBeacons.has(bc.id) && Math.hypot(player.x - bc.x, player.y - bc.y) < 82) {
@@ -161,6 +178,8 @@ function getNearbyActionPrompt(state) {
       return `Press [E] to Talk to ${v.name}`;
     }
   }
+  const extra = getNearbyExtraPrompt(state);
+  if (extra) return extra;
   if (player.mode === 'cart') return 'Press [E] to Dismount Cart';
   if (player.mode === 'boat') return 'Press [E] near Shore to Land';
   if (Math.hypot(player.x - cart.x, player.y - cart.y) < 82) return 'Press [E] to Ride Horse Cart';
@@ -191,69 +210,126 @@ function drawHeart(ctx, x, y, filled) {
   ctx.restore();
 }
 
+function drawSkyIcon(ctx, x, y, isNight, isRaining) {
+  ctx.save();
+  ctx.translate(x, y);
+  if (isRaining) {
+    // Cloud + rain drops
+    ctx.fillStyle = '#7ea2c4';
+    ctx.beginPath();
+    ctx.arc(-4, 0, 5.5, 0, Math.PI * 2);
+    ctx.arc(3, -1, 6.5, 0, Math.PI * 2);
+    ctx.arc(8, 1, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#3b82f6';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(-3, 7);
+    ctx.lineTo(-5, 11);
+    ctx.moveTo(3, 7);
+    ctx.lineTo(1, 11);
+    ctx.stroke();
+  } else if (isNight) {
+    // Crescent moon
+    ctx.fillStyle = '#fde68a';
+    ctx.beginPath();
+    ctx.arc(0, 0, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255, 249, 234, 0.96)';
+    ctx.beginPath();
+    ctx.arc(3.5, -2, 6.5, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    // Sun with rays
+    ctx.fillStyle = '#f59e0b';
+    ctx.beginPath();
+    ctx.arc(0, 0, 6.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#f59e0b';
+    ctx.lineWidth = 1.6;
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * 8.5, Math.sin(a) * 8.5);
+      ctx.lineTo(Math.cos(a) * 11, Math.sin(a) * 11);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
 export function renderHud(ctx, state, cam, viewW, viewH, sound, timeSec) {
   const W = 1280;
   const H = 720;
   state.uiButtons = [];
+  const dayPhase = getDayPhase(state.dayProgress || 0.4);
+  const isRaining = state.weather && state.weather.intensity > 0.25;
 
-  // 1. Top-Left Quest & Status Card
+  // 1. Top-Left Objective & Status Card
   ctx.save();
   ctx.fillStyle = 'rgba(255, 249, 234, 0.94)';
-  drawRoundedRect(ctx, 18, 16, 368, 116, 14);
+  drawRoundedRect(ctx, 18, 16, 392, 134, 14);
   ctx.fill();
   ctx.strokeStyle = '#b98133';
   ctx.lineWidth = 3;
   ctx.stroke();
 
   const litCount = state.litBeacons.size;
-  ctx.font = '800 18px system-ui, -apple-system, sans-serif';
+  ctx.font = '800 17px system-ui, -apple-system, sans-serif';
   ctx.fillStyle = '#3d2610';
   ctx.textAlign = 'left';
-  ctx.fillText(`Light the 5 Lantern Beacons  ${litCount}/5`, 34, 44);
+  ctx.fillText(`Main: Light 5 Lantern Beacons  ${litCount}/5`, 34, 42);
 
   const next = state.nextBeacon;
-  ctx.font = '700 15px system-ui, -apple-system, sans-serif';
+  ctx.font = '700 14px system-ui, -apple-system, sans-serif';
   if (next) {
     const meters = Math.max(1, Math.round(Math.hypot(next.x - state.player.x, next.y - state.player.y) * 0.4));
     const lm = LANDMARKS.find((l) => l.id === next.landmarkId);
     ctx.fillStyle = '#9a530f';
-    ctx.fillText(`Next: ${lm ? lm.name : next.name} (${meters}m)`, 34, 69);
+    ctx.fillText(`Next: ${lm ? lm.name : next.name} (${meters}m)`, 34, 65);
   } else {
     ctx.fillStyle = '#247a3e';
-    ctx.fillText('All beacons shining bright!', 34, 69);
+    ctx.fillText('All beacons shining bright!', 34, 65);
   }
+
+  // Active Side Quest line
+  ctx.fillStyle = '#245d54';
+  ctx.font = '700 13.5px system-ui, -apple-system, sans-serif';
+  ctx.fillText(getActiveSideQuestLine(state), 34, 87, 362);
 
   // Hearts + Stamina bar
   for (let i = 0; i < state.player.maxHealth; i++) {
-    drawHeart(ctx, 44 + i * 25, 102, i < state.player.health);
+    drawHeart(ctx, 42 + i * 22, 120, i < state.player.health);
   }
   ctx.fillStyle = '#5c4630';
-  ctx.font = '700 15px system-ui, -apple-system, sans-serif';
-  ctx.fillText('RUN', 180, 107);
+  ctx.font = '700 14px system-ui, -apple-system, sans-serif';
+  ctx.fillText('RUN', 188, 124);
   ctx.fillStyle = 'rgba(70, 50, 30, 0.2)';
-  drawRoundedRect(ctx, 218, 93, 148, 16, 8);
+  drawRoundedRect(ctx, 224, 111, 166, 15, 7);
   ctx.fill();
   ctx.fillStyle = '#34b89a';
-  drawRoundedRect(ctx, 218, 93, Math.max(6, (state.player.stamina / 100) * 148), 16, 8);
+  drawRoundedRect(ctx, 224, 111, Math.max(6, (state.player.stamina / 100) * 166), 15, 7);
   ctx.fill();
 
-  // 2. Top-Right Score, Collectibles & Action Buttons
+  // 2. Top-Right Clock, Weather, Collectibles & Action Buttons
   ctx.fillStyle = 'rgba(255, 249, 234, 0.94)';
-  drawRoundedRect(ctx, W - 365, 16, 347, 84, 14);
+  drawRoundedRect(ctx, W - 408, 16, 390, 90, 14);
   ctx.fill();
   ctx.strokeStyle = '#b98133';
   ctx.lineWidth = 3;
   ctx.stroke();
 
-  ctx.font = '800 16px system-ui, -apple-system, sans-serif';
-  ctx.fillStyle = '#3d2610';
-  ctx.fillText(`Coins ${state.collectedCoins.size}/${COINS.length}`, W - 348, 43);
-  ctx.fillText(`Landmarks ${state.discovered.size}/${LANDMARKS.length}`, W - 242, 43);
-  ctx.fillStyle = '#8b4e14';
-  ctx.fillText(`${formatTime(state.elapsedSec)}`, W - 92, 43);
+  drawSkyIcon(ctx, W - 384, 38, dayPhase.isNight, isRaining);
+  ctx.font = '800 14.5px system-ui, -apple-system, sans-serif';
+  ctx.fillStyle = '#5c3712';
+  ctx.fillText(`${formatClock(state.dayProgress || 0.4)} ${dayPhase.phaseName}`, W - 364, 43);
 
-  // MAP [M] Button
-  const mapBtn = { id: 'map', x: W - 348, y: 56, w: 152, h: 34 };
+  ctx.fillStyle = '#3d2610';
+  ctx.fillText(`Coins ${state.collectedCoins.size}/${COINS.length}`, W - 245, 43);
+  ctx.fillText(`POIs ${state.discovered.size}/${LANDMARKS.length}`, W - 142, 43);
+
+  // MAP [M], QUESTS [J], SOUND [N] buttons
+  const mapBtn = { id: 'map', x: W - 392, y: 60, w: 112, h: 33 };
   ctx.fillStyle = '#e59a28';
   drawRoundedRect(ctx, mapBtn.x, mapBtn.y, mapBtn.w, mapBtn.h, 9);
   ctx.fill();
@@ -262,19 +338,28 @@ export function renderHud(ctx, state, cam, viewW, viewH, sound, timeSec) {
   ctx.stroke();
   ctx.fillStyle = '#fffdf7';
   ctx.textAlign = 'center';
-  ctx.font = '800 15px system-ui, -apple-system, sans-serif';
-  ctx.fillText('MAP [M]', mapBtn.x + mapBtn.w * 0.5, mapBtn.y + 22);
+  ctx.font = '800 13.5px system-ui, -apple-system, sans-serif';
+  ctx.fillText('MAP [M]', mapBtn.x + mapBtn.w * 0.5, mapBtn.y + 21);
   state.uiButtons.push(mapBtn);
 
-  // MUTE [N] Button
-  const muteBtn = { id: 'mute', x: W - 184, y: 56, w: 150, h: 34 };
+  const questBtn = { id: 'journal', x: W - 271, y: 60, w: 122, h: 33 };
+  ctx.fillStyle = '#5279a8';
+  drawRoundedRect(ctx, questBtn.x, questBtn.y, questBtn.w, questBtn.h, 9);
+  ctx.fill();
+  ctx.strokeStyle = '#253d5c';
+  ctx.stroke();
+  ctx.fillStyle = '#fffdf7';
+  ctx.fillText('QUESTS [J]', questBtn.x + questBtn.w * 0.5, questBtn.y + 21);
+  state.uiButtons.push(questBtn);
+
+  const muteBtn = { id: 'mute', x: W - 140, y: 60, w: 108, h: 33 };
   ctx.fillStyle = sound.muted ? '#887b6b' : '#3a8b78';
   drawRoundedRect(ctx, muteBtn.x, muteBtn.y, muteBtn.w, muteBtn.h, 9);
   ctx.fill();
   ctx.strokeStyle = '#2d3a34';
   ctx.stroke();
   ctx.fillStyle = '#fffdf7';
-  ctx.fillText(sound.muted ? 'MUTED [N]' : 'SOUND [N]', muteBtn.x + muteBtn.w * 0.5, muteBtn.y + 22);
+  ctx.fillText(sound.muted ? 'MUTED [N]' : 'SOUND [N]', muteBtn.x + muteBtn.w * 0.5, muteBtn.y + 21);
   state.uiButtons.push(muteBtn);
 
   // 3. Top-Center Banner or Cover Title Ribbon
@@ -350,23 +435,29 @@ export function renderHud(ctx, state, cam, viewW, viewH, sound, timeSec) {
     }
   }
 
-  // 5. Bottom-Left Action Prompt, Road Bonus & Controls Pill
+  // 5. Bottom-Left Action Prompt, Road Bonus & Fading Controls Hint
   let bottomY = H - 20;
   ctx.textAlign = 'left';
-  ctx.font = '700 15px system-ui, -apple-system, sans-serif';
-  const controlsText = 'WASD/Arrows Move • Shift Sprint • E Interact • M Map';
-  const cw = ctx.measureText(controlsText).width + 28;
-  ctx.fillStyle = 'rgba(255, 249, 234, 0.9)';
-  drawRoundedRect(ctx, 18, bottomY - 34, cw, 34, 10);
-  ctx.fill();
-  ctx.strokeStyle = '#b98133';
-  ctx.lineWidth = 2;
-  ctx.stroke();
-  ctx.fillStyle = '#3d2610';
-  ctx.fillText(controlsText, 32, bottomY - 12);
-  bottomY -= 44;
+  ctx.font = '700 14px system-ui, -apple-system, sans-serif';
+  const hintAlpha = state.dialog ? 0 : state.elapsedSec <= 16 ? 1 : Math.max(0, 1 - (state.elapsedSec - 16) / 6);
+  if (hintAlpha > 0.04) {
+    ctx.save();
+    ctx.globalAlpha = hintAlpha;
+    const controlsText = 'WASD Move • Shift Sprint • Space/F Swing • E Interact • T Time • R Rain • J Quests • M Map';
+    const cw = ctx.measureText(controlsText).width + 26;
+    ctx.fillStyle = 'rgba(255, 249, 234, 0.9)';
+    drawRoundedRect(ctx, 18, bottomY - 34, cw, 34, 10);
+    ctx.fill();
+    ctx.strokeStyle = '#b98133';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = '#3d2610';
+    ctx.fillText(controlsText, 31, bottomY - 12);
+    ctx.restore();
+    bottomY -= 44;
+  }
 
-  if (state.player.onRoad) {
+  if (state.player.onRoad && !state.dialog) {
     const roadMsg = 'On the Lantern Road (+Speed)';
     const rw = ctx.measureText(roadMsg).width + 28;
     ctx.fillStyle = 'rgba(255, 232, 138, 0.95)';
@@ -395,7 +486,118 @@ export function renderHud(ctx, state, cam, viewW, viewH, sound, timeSec) {
 
   // 6. Bottom-Right Minimap
   renderMinimap(ctx, state, W - 226, H - 172, 208, 152, timeSec);
+
+  // 7. NPC Dialog Box (if open)
+  if (state.dialog) {
+    renderDialogBox(ctx, state);
+  }
   ctx.restore();
+}
+
+function wrapTextLines(ctx, text, maxW) {
+  const words = text.split(' ');
+  const lines = [];
+  let line = '';
+  for (const w of words) {
+    const test = line ? `${line} ${w}` : w;
+    if (ctx.measureText(test).width > maxW && line) {
+      lines.push(line);
+      line = w;
+    } else {
+      line = test;
+    }
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+function renderDialogBox(ctx, state) {
+  const d = state.dialog;
+  const W = 1280;
+  const bx = 220;
+  const by = 526;
+  const bw = 790;
+  const bh = 166;
+
+  ctx.save();
+  ctx.fillStyle = 'rgba(255, 249, 232, 0.97)';
+  drawRoundedRect(ctx, bx, by, bw, bh, 18);
+  ctx.fill();
+  ctx.strokeStyle = '#b97828';
+  ctx.lineWidth = 4;
+  ctx.stroke();
+
+  // Left portrait card
+  const px = bx + 20;
+  const py = by + 20;
+  const ps = 126;
+  ctx.fillStyle = '#ecd7ac';
+  drawRoundedRect(ctx, px, py, ps, ps, 14);
+  ctx.fill();
+  ctx.strokeStyle = '#9c682b';
+  ctx.lineWidth = 2.2;
+  ctx.stroke();
+
+  // Villager portrait illustration
+  ctx.save();
+  ctx.translate(px + ps * 0.5, py + ps * 0.72);
+  ctx.fillStyle = d.coatColor;
+  drawRoundedRect(ctx, -28, -20, 56, 46, 12);
+  ctx.fill();
+  ctx.strokeStyle = '#2d2318';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+  ctx.fillStyle = '#ffe0bd';
+  ctx.beginPath();
+  ctx.arc(0, -34, 21, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#2d1e14';
+  ctx.beginPath();
+  ctx.arc(-6, -35, 2.5, 0, Math.PI * 2);
+  ctx.arc(6, -35, 2.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = d.hatColor;
+  ctx.beginPath();
+  ctx.ellipse(0, -49, 29, 9, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillRect(-15, -65, 30, 17);
+  ctx.restore();
+
+  // Nameplate & Role
+  const tx = px + ps + 22;
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#8b3e0d';
+  ctx.font = '900 20px system-ui, -apple-system, sans-serif';
+  ctx.fillText(d.name, tx, by + 40);
+  const nameW = ctx.measureText(d.name).width;
+  ctx.fillStyle = '#735739';
+  ctx.font = '700 13.5px system-ui, -apple-system, sans-serif';
+  ctx.fillText(d.role || 'Villager', tx + nameW + 14, by + 40);
+
+  // Typewriter wrapped text
+  const full = d.pages[d.pageIndex] || '';
+  const visible = full.slice(0, Math.floor(d.shownChars));
+  ctx.font = '600 16.5px system-ui, -apple-system, sans-serif';
+  ctx.fillStyle = '#332211';
+  const lines = wrapTextLines(ctx, visible, bw - ps - 68);
+  lines.slice(0, 4).forEach((ln, idx) => {
+    ctx.fillText(ln, tx, by + 72 + idx * 24);
+  });
+
+  // Page & advance hint
+  ctx.font = '800 13.5px system-ui, -apple-system, sans-serif';
+  ctx.fillStyle = '#b45309';
+  ctx.textAlign = 'right';
+  const isLast = d.pageIndex >= d.pages.length - 1;
+  ctx.fillText(
+    `(${d.pageIndex + 1}/${d.pages.length})  Press [E] or Click to ${isLast ? 'Close' : 'Continue'}`,
+    bx + bw - 22,
+    by + bh - 18,
+  );
+  ctx.restore();
+
+  state.uiButtons.push({ id: 'dialog-next', x: bx, y: by, w: bw, h: bh });
 }
 
 function traceOrganicOval(ctx, cx, cy, rx, ry, lobes, phase, steps = 48) {
@@ -735,6 +937,43 @@ function renderWorldTerrainMiniature(ctx, mx, my, mw, mh, detailed = false) {
     ctx.lineTo(sbx, sby - 1);
     ctx.closePath();
     ctx.fill();
+
+    // New POI icons on Parchment Map: Standing Stones, Silverveil Falls, Watchtower, Crystal Grotto
+    const stx = mx + 290 * sx;
+    const sty = my + 1520 * sy;
+    ctx.fillStyle = '#6c7a82';
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2;
+      ctx.fillRect(stx + Math.cos(a) * 8 - 1.5, sty + Math.sin(a) * 5 - 4, 3, 6);
+    }
+
+    const wfx = mx + 1460 * sx;
+    const wfy = my + 880 * sy;
+    ctx.fillStyle = '#9be8ff';
+    ctx.fillRect(wfx - 5, wfy - 9, 10, 12);
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(wfx, wfy + 4, 7, Math.PI, 0);
+    ctx.stroke();
+
+    const wtx = mx + 1740 * sx;
+    const wty = my + 945 * sy;
+    ctx.fillStyle = '#9aa3ad';
+    ctx.fillRect(wtx - 4, wty - 10, 8, 12);
+    ctx.fillStyle = '#e06d2b';
+    ctx.fillRect(wtx + 2, wty - 13, 5, 3);
+
+    const grx = mx + 780 * sx;
+    const gry = my + 825 * sy;
+    ctx.fillStyle = '#2c3446';
+    ctx.beginPath();
+    ctx.arc(grx, gry, 7, Math.PI, 0);
+    ctx.fill();
+    ctx.fillStyle = '#7befff';
+    ctx.fillRect(grx - 7, gry - 4, 3, 5);
+    ctx.fillStyle = '#c48aff';
+    ctx.fillRect(grx + 4, gry - 4, 3, 5);
   } else {
     // Minimap subtle biome dots for Pinewood, Sunflower, and Northern Peaks
     ctx.fillStyle = '#2d7d43';
@@ -791,6 +1030,32 @@ function renderMinimap(ctx, state, mx, my, mw, mh, timeSec) {
     ctx.arc(mx + lm.x * sx, my + lm.y * sy, 4, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
+  }
+
+  // Wolf danger dots on minimap
+  for (const w of state.wolves || []) {
+    if (w.state === 'flee') continue;
+    ctx.fillStyle = '#dc2626';
+    ctx.beginPath();
+    ctx.arc(mx + w.x * sx, my + w.y * sy, 2.8, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Villager quest markers (! / ?) on minimap
+  for (const v of VILLAGERS) {
+    const qm = getVillagerQuestMarker(state, v.id);
+    if (!qm) continue;
+    const vx = mx + v.x * sx;
+    const vy = my + v.y * sy;
+    ctx.fillStyle = qm === '?' ? '#16a34a' : '#f59e0b';
+    ctx.beginPath();
+    ctx.arc(vx, vy, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 8.5px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(qm, vx, vy + 0.5);
   }
 
   // Next beacon pulsing gold star
@@ -899,6 +1164,18 @@ export function renderFullWorldMap(ctx, state, timeSec) {
     ctx.setLineDash([]);
   }
 
+  // Wolf danger markers & Villager quest markers on Parchment Map
+  for (const w of state.wolves || []) {
+    if (w.state === 'flee') continue;
+    ctx.fillStyle = '#dc2626';
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(mx + w.x * sx, my + w.y * sy, 4.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+
   // Landmarks + readable big names
   ctx.textAlign = 'center';
   for (const lm of LANDMARKS) {
@@ -916,23 +1193,41 @@ export function renderFullWorldMap(ctx, state, timeSec) {
     ctx.stroke();
 
     // Label pill (clamped inside map frame, clear of icons)
-    ctx.font = '800 15px system-ui, -apple-system, sans-serif';
-    const tw = ctx.measureText(lm.name).width + 16;
+    ctx.font = '800 13.5px system-ui, -apple-system, sans-serif';
+    const tw = ctx.measureText(lm.name).width + 14;
     const offY =
-      lm.id === 'lighthouse' || lm.id === 'village'
-        ? 25
-        : lm.id === 'castle' || lm.id === 'windmill'
-          ? -28
-          : -24;
+      lm.id === 'lighthouse' || lm.id === 'village' || lm.id === 'watchtower'
+        ? 24
+        : lm.id === 'castle' || lm.id === 'windmill' || lm.id === 'grotto'
+          ? -25
+          : -22;
     const pillCx = Math.max(mx + tw * 0.5 + 6, Math.min(mx + mw - tw * 0.5 - 6, lx));
     ctx.fillStyle = 'rgba(255, 250, 236, 0.96)';
-    drawRoundedRect(ctx, pillCx - tw * 0.5, ly + offY - 11, tw, 22, 8);
+    drawRoundedRect(ctx, pillCx - tw * 0.5, ly + offY - 10, tw, 20, 7);
     ctx.fill();
     ctx.strokeStyle = disc ? '#c97b18' : '#8c7252';
-    ctx.lineWidth = 1.8;
+    ctx.lineWidth = 1.6;
     ctx.stroke();
     ctx.fillStyle = '#3b240c';
-    ctx.fillText(lm.name, pillCx, ly + offY + 5);
+    ctx.fillText(lm.name, pillCx, ly + offY + 4.5);
+  }
+
+  // Villager ! / ? quest badges
+  for (const v of VILLAGERS) {
+    const qm = getVillagerQuestMarker(state, v.id);
+    if (!qm) continue;
+    const vx = mx + v.x * sx;
+    const vy = my + v.y * sy - 14;
+    ctx.fillStyle = qm === '?' ? '#16a34a' : '#f59e0b';
+    ctx.strokeStyle = '#3b2208';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(vx, vy, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 11px system-ui, -apple-system, sans-serif';
+    ctx.fillText(qm, vx, vy + 4);
   }
 
   // Next beacon golden star
@@ -979,30 +1274,34 @@ export function renderFullWorldMap(ctx, state, timeSec) {
   ctx.textAlign = 'left';
   ctx.fillStyle = '#4a2a0b';
   ctx.font = '800 18px system-ui, -apple-system, sans-serif';
-  ctx.fillText('JOURNAL', rx + 18, ry + 34);
+  ctx.fillText('ATLAS STATS', rx + 18, ry + 32);
 
-  ctx.font = '700 16px system-ui, -apple-system, sans-serif';
-  ctx.fillText(`Beacons Lit: ${state.litBeacons.size} / 5`, rx + 18, ry + 70);
-  ctx.fillText(`Discovered: ${state.discovered.size} / ${LANDMARKS.length}`, rx + 18, ry + 98);
-  ctx.fillText(`Sun Coins: ${state.collectedCoins.size} / ${COINS.length}`, rx + 18, ry + 126);
+  const sideDone = SIDE_QUESTS.filter((sq) => state.quests && state.quests[sq.id] === 'done').length;
+  ctx.font = '700 15px system-ui, -apple-system, sans-serif';
+  ctx.fillText(`Beacons Lit: ${state.litBeacons.size} / 5`, rx + 18, ry + 64);
+  ctx.fillText(`Side Quests: ${sideDone} / ${SIDE_QUESTS.length}`, rx + 18, ry + 89);
+  ctx.fillText(`Landmarks: ${state.discovered.size} / ${LANDMARKS.length}`, rx + 18, ry + 114);
+  ctx.fillText(`Sun Coins: ${state.collectedCoins.size} / ${COINS.length}`, rx + 18, ry + 139);
+  ctx.fillText(`Secrets: ${(state.foundSecrets && state.foundSecrets.size) || 0} / ${SECRETS.length}`, rx + 18, ry + 164);
 
-  ctx.font = '800 17px system-ui, -apple-system, sans-serif';
-  ctx.fillText('LEGEND', rx + 18, ry + 174);
+  ctx.font = '800 16px system-ui, -apple-system, sans-serif';
+  ctx.fillText('LEGEND', rx + 18, ry + 202);
 
   // Legend rows
   const legendItems = [
     { label: 'You (Traveler)', color: '#e63b2b', shape: 'arrow' },
     { label: 'Next Beacon', color: '#ffd52e', shape: 'star' },
-    { label: 'Lit / Discovered', color: '#ffffff', shape: 'dot' },
-    { label: 'Undiscovered', color: '#d8ccb4', shape: 'dot' },
+    { label: 'Quest (! / ?)', color: '#f59e0b', shape: 'dot' },
+    { label: 'Wolf Territory', color: '#dc2626', shape: 'dot' },
+    { label: 'Discovered POI', color: '#ffffff', shape: 'dot' },
   ];
   legendItems.forEach((item, idx) => {
-    const iy = ry + 208 + idx * 34;
+    const iy = ry + 232 + idx * 29;
     ctx.fillStyle = item.color;
     ctx.strokeStyle = '#5a3510';
     ctx.lineWidth = 2;
     if (item.shape === 'star') {
-      drawStar(ctx, rx + 28, iy - 5, 9, 4.5, 5);
+      drawStar(ctx, rx + 28, iy - 5, 8.5, 4.2, 5);
       ctx.fill();
       ctx.stroke();
     } else if (item.shape === 'arrow') {
@@ -1015,33 +1314,33 @@ export function renderFullWorldMap(ctx, state, timeSec) {
       ctx.stroke();
     } else {
       ctx.beginPath();
-      ctx.arc(rx + 28, iy - 5, 7, 0, Math.PI * 2);
+      ctx.arc(rx + 28, iy - 5, 6.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     }
     ctx.fillStyle = '#3b240c';
-    ctx.font = '600 15px system-ui, -apple-system, sans-serif';
-    ctx.fillText(item.label, rx + 48, iy);
+    ctx.font = '600 14.5px system-ui, -apple-system, sans-serif';
+    ctx.fillText(item.label, rx + 46, iy);
   });
 
   // Compass rose
   const crx = rx + rw * 0.5;
-  const cry = ry + 402;
+  const cry = ry + 420;
   ctx.strokeStyle = '#8e5a24';
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.arc(crx, cry, 26, 0, Math.PI * 2);
+  ctx.arc(crx, cry, 22, 0, Math.PI * 2);
   ctx.stroke();
   ctx.fillStyle = '#6d3e14';
-  ctx.font = '800 15px system-ui, -apple-system, sans-serif';
+  ctx.font = '800 14px system-ui, -apple-system, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText('N', crx, cry - 32);
-  ctx.fillText('S', crx, cry + 44);
-  ctx.fillText('W', crx - 38, cry + 5);
-  ctx.fillText('E', crx + 38, cry + 5);
+  ctx.fillText('N', crx, cry - 28);
+  ctx.fillText('S', crx, cry + 38);
+  ctx.fillText('W', crx - 34, cry + 5);
+  ctx.fillText('E', crx + 34, cry + 5);
 
   // Close Button
-  const closeBtn = { id: 'close-map', x: rx + 18, y: ry + mh - 56, w: rw - 36, h: 40 };
+  const closeBtn = { id: 'close-map', x: rx + 18, y: ry + mh - 52, w: rw - 36, h: 38 };
   ctx.fillStyle = '#d97a16';
   drawRoundedRect(ctx, closeBtn.x, closeBtn.y, closeBtn.w, closeBtn.h, 10);
   ctx.fill();
@@ -1049,57 +1348,188 @@ export function renderFullWorldMap(ctx, state, timeSec) {
   ctx.lineWidth = 2.2;
   ctx.stroke();
   ctx.fillStyle = '#ffffff';
-  ctx.font = '800 16px system-ui, -apple-system, sans-serif';
-  ctx.fillText('CLOSE MAP [M]', closeBtn.x + closeBtn.w * 0.5, closeBtn.y + 26);
+  ctx.font = '800 15px system-ui, -apple-system, sans-serif';
+  ctx.fillText('CLOSE MAP [M]', closeBtn.x + closeBtn.w * 0.5, closeBtn.y + 24);
   state.uiButtons.push(closeBtn);
 
+  ctx.restore();
+}
+
+export function renderQuestJournal(ctx, state) {
+  const W = 1280;
+  const H = 720;
+  state.uiButtons = [];
+  ctx.save();
+  ctx.fillStyle = 'rgba(26, 20, 14, 0.62)';
+  ctx.fillRect(0, 0, W, H);
+
+  const jx = 180;
+  const jy = 56;
+  const jw = W - 360;
+  const jh = H - 112;
+
+  ctx.fillStyle = '#f8ebd0';
+  drawRoundedRect(ctx, jx, jy, jw, jh, 20);
+  ctx.fill();
+  ctx.strokeStyle = '#8e5a24';
+  ctx.lineWidth = 4.5;
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#4a2a0b';
+  ctx.font = '900 26px system-ui, -apple-system, sans-serif';
+  ctx.fillText('ADVENTURER\'S QUEST JOURNAL', W * 0.5, jy + 46);
+
+  // Main Quest Box
+  ctx.textAlign = 'left';
+  ctx.fillStyle = 'rgba(255, 252, 240, 0.9)';
+  drawRoundedRect(ctx, jx + 32, jy + 68, jw - 64, 96, 14);
+  ctx.fill();
+  ctx.strokeStyle = '#d48217';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  ctx.fillStyle = '#b44816';
+  ctx.font = '900 18px system-ui, -apple-system, sans-serif';
+  ctx.fillText(`MAIN QUEST: The Lantern Road (${state.litBeacons.size}/5 Beacons)`, jx + 50, jy + 98);
+  ctx.fillStyle = '#3d2610';
+  ctx.font = '600 15px system-ui, -apple-system, sans-serif';
+  ctx.fillText('Follow the golden route dots and light all 5 valley beacons with [E].', jx + 50, jy + 122);
+  let bx = jx + 50;
+  for (const bc of BEACONS) {
+    const lit = state.litBeacons.has(bc.id);
+    ctx.fillStyle = lit ? '#27ae60' : '#d8c5a0';
+    drawRoundedRect(ctx, bx, jy + 132, 152, 22, 6);
+    ctx.fill();
+    ctx.fillStyle = lit ? '#ffffff' : '#4a351e';
+    ctx.font = '700 12.5px system-ui, -apple-system, sans-serif';
+    ctx.fillText(`${lit ? '✓ ' : ''}${bc.name.replace(' Beacon', '')}`, bx + 10, jy + 147);
+    bx += 162;
+  }
+
+  // Side Quests
+  ctx.fillStyle = '#4a2a0b';
+  ctx.font = '900 18px system-ui, -apple-system, sans-serif';
+  ctx.fillText('SIDE QUESTS', jx + 34, jy + 194);
+
+  SIDE_QUESTS.forEach((sq, i) => {
+    const qy = jy + 208 + i * 94;
+    const status = (state.quests && state.quests[sq.id]) || 'not_started';
+    ctx.fillStyle = 'rgba(255, 252, 240, 0.9)';
+    drawRoundedRect(ctx, jx + 32, qy, jw - 64, 82, 12);
+    ctx.fill();
+    ctx.strokeStyle = status === 'done' ? '#27ae60' : status === 'active' ? '#e59a28' : '#b89f78';
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+
+    ctx.fillStyle = '#3d2610';
+    ctx.font = '800 16.5px system-ui, -apple-system, sans-serif';
+    ctx.fillText(sq.title, jx + 50, qy + 27);
+
+    const badgeText = status === 'done' ? 'COMPLETED' : status === 'active' ? 'IN PROGRESS' : 'AVAILABLE';
+    const badgeCol = status === 'done' ? '#27ae60' : status === 'active' ? '#d97a16' : '#7b6850';
+    ctx.fillStyle = badgeCol;
+    drawRoundedRect(ctx, jx + jw - 178, qy + 12, 128, 24, 8);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.font = '800 12px system-ui, -apple-system, sans-serif';
+    ctx.fillText(badgeText, jx + jw - 114, qy + 28);
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#4f3820';
+    ctx.font = '600 14px system-ui, -apple-system, sans-serif';
+    ctx.fillText(sq.desc, jx + 50, qy + 50);
+
+    let prog = `Reward: ${sq.rewardText}`;
+    if (sq.id === 'sunpetals' && status === 'active') {
+      prog = `Progress: ${Math.min(5, state.collectedSunpetals.size)}/5 Sunpetals   •   ${prog}`;
+    } else if (sq.id === 'wolves_lamb' && status === 'active') {
+      const lambTxt = state.lostSheep.returned ? 'Returned' : state.lostSheep.following ? 'Following' : 'Missing';
+      prog = `Wolves: ${Math.min(3, state.wolvesDriven)}/3 • Lamb: ${lambTxt}   •   ${prog}`;
+    }
+    ctx.fillStyle = '#8b4e14';
+    ctx.font = '700 13.5px system-ui, -apple-system, sans-serif';
+    ctx.fillText(prog, jx + 50, qy + 70);
+  });
+
+  // Bottom Stats & Close Button
+  const secFound = (state.foundSecrets && state.foundSecrets.size) || 0;
+  ctx.fillStyle = '#4a2a0b';
+  ctx.font = '800 15px system-ui, -apple-system, sans-serif';
+  ctx.fillText(
+    `Landmarks: ${state.discovered.size}/${LANDMARKS.length}   •   Sun Coins: ${state.collectedCoins.size}/${COINS.length}   •   Secrets: ${secFound}/${SECRETS.length}`,
+    jx + 34,
+    jy + jh - 32,
+  );
+
+  const closeBtn = { id: 'close-journal', x: jx + jw - 200, y: jy + jh - 56, w: 168, h: 38 };
+  ctx.fillStyle = '#d97a16';
+  drawRoundedRect(ctx, closeBtn.x, closeBtn.y, closeBtn.w, closeBtn.h, 10);
+  ctx.fill();
+  ctx.strokeStyle = '#6b3806';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.font = '800 15px system-ui, -apple-system, sans-serif';
+  ctx.fillText('CLOSE [J]', closeBtn.x + closeBtn.w * 0.5, closeBtn.y + 24);
+  state.uiButtons.push(closeBtn);
   ctx.restore();
 }
 
 export function renderStartOverlay(ctx, state) {
   const W = 1280;
   const H = 720;
+  state.uiButtons = [];
   ctx.save();
-  ctx.fillStyle = 'rgba(255, 248, 226, 0.22)';
+  ctx.fillStyle = 'rgba(22, 18, 36, 0.24)';
   ctx.fillRect(0, 0, W, H);
 
-  const cw = 660;
-  const ch = 410;
+  const cw = 720;
+  const ch = 436;
   const cx = (W - cw) * 0.5;
   const cy = (H - ch) * 0.5;
 
-  ctx.fillStyle = 'rgba(255, 250, 236, 0.94)';
+  ctx.fillStyle = 'rgba(255, 249, 234, 0.93)';
   drawRoundedRect(ctx, cx, cy, cw, ch, 24);
   ctx.fill();
-  ctx.strokeStyle = '#c47b27';
+  ctx.strokeStyle = '#d48224';
   ctx.lineWidth = 4.5;
   ctx.stroke();
 
   ctx.textAlign = 'center';
   ctx.fillStyle = '#b44816';
-  ctx.font = '900 46px system-ui, -apple-system, sans-serif';
-  ctx.fillText('EMBERVALE', W * 0.5, cy + 72);
+  ctx.font = '900 48px system-ui, -apple-system, sans-serif';
+  ctx.fillText('EMBERVALE', W * 0.5, cy + 68);
 
   ctx.fillStyle = '#5c3712';
-  ctx.font = '800 22px system-ui, -apple-system, sans-serif';
-  ctx.fillText('The Lantern Road', W * 0.5, cy + 106);
+  ctx.font = '800 21px system-ui, -apple-system, sans-serif';
+  ctx.fillText('The Lantern Road — Expanded Dusk Edition', W * 0.5, cy + 102);
 
-  ctx.fillStyle = '#3d2914';
-  ctx.font = '600 17px system-ui, -apple-system, sans-serif';
-  ctx.fillText('Explore a sunlit open world, ride the horse cart & sailboat,', W * 0.5, cy + 148);
-  ctx.fillText('and light all 5 Lantern Beacons across the kingdom!', W * 0.5, cy + 174);
+  // Feature highlights pill
+  ctx.fillStyle = 'rgba(228, 179, 99, 0.24)';
+  drawRoundedRect(ctx, cx + 40, cy + 120, cw - 80, 56, 12);
+  ctx.fill();
+  ctx.fillStyle = '#6b3609';
+  ctx.font = '800 15px system-ui, -apple-system, sans-serif';
+  ctx.fillText('Day-Night Cycle • Passing Rain • 3 Side Quests • Wolves & Wildlife', W * 0.5, cy + 144);
+  ctx.fillStyle = '#4a351e';
+  ctx.font = '700 14.5px system-ui, -apple-system, sans-serif';
+  ctx.fillText('12 Landmarks • 4 Hidden Secrets • Horse Cart & Sailboat • Lantern Combat', W * 0.5, cy + 166);
 
   // Controls box
   ctx.fillStyle = 'rgba(235, 214, 168, 0.45)';
-  drawRoundedRect(ctx, cx + 48, cy + 198, cw - 96, 114, 14);
+  drawRoundedRect(ctx, cx + 40, cy + 190, cw - 80, 142, 14);
   ctx.fill();
   ctx.fillStyle = '#3d2610';
-  ctx.font = '700 16px system-ui, -apple-system, sans-serif';
-  ctx.fillText('WASD / Arrows — Walk   •   Shift — Sprint   •   Click — Waypoint', W * 0.5, cy + 232);
-  ctx.fillText('E — Light Beacon / Ride Cart / Sail Boat / Talk', W * 0.5, cy + 262);
-  ctx.fillText('M — Parchment World Map   •   N — Mute Audio', W * 0.5, cy + 292);
+  ctx.font = '700 15.5px system-ui, -apple-system, sans-serif';
+  ctx.fillText('WASD / Arrows — Walk   •   Shift — Sprint   •   Click — Waypoint', W * 0.5, cy + 222);
+  ctx.fillText('Space / F — Swing Lantern Staff   •   E — Light / Talk / Ride / Sail / Heal', W * 0.5, cy + 252);
+  ctx.fillText('J / Tab — Quest Journal   •   M — Parchment Map', W * 0.5, cy + 282);
+  ctx.fillText('T — Advance Time of Day   •   R — Toggle Rain   •   N — Mute Audio', W * 0.5, cy + 312);
 
-  const btn = { id: 'start', x: W * 0.5 - 175, y: cy + 334, w: 350, h: 52 };
+  const btn = { id: 'start', x: W * 0.5 - 180, y: cy + 354, w: 360, h: 54 };
   ctx.fillStyle = '#e06b1b';
   drawRoundedRect(ctx, btn.x, btn.y, btn.w, btn.h, 14);
   ctx.fill();
@@ -1108,7 +1538,7 @@ export function renderStartOverlay(ctx, state) {
   ctx.stroke();
   ctx.fillStyle = '#ffffff';
   ctx.font = '900 20px system-ui, -apple-system, sans-serif';
-  ctx.fillText('Click or Press Enter to Explore', W * 0.5, btn.y + 33);
+  ctx.fillText('Click or Press Enter to Explore', W * 0.5, btn.y + 34);
   state.uiButtons.push(btn);
 
   ctx.restore();
@@ -1117,12 +1547,13 @@ export function renderStartOverlay(ctx, state) {
 export function renderVictoryOverlay(ctx, state) {
   const W = 1280;
   const H = 720;
+  state.uiButtons = [];
   ctx.save();
   ctx.fillStyle = 'rgba(255, 232, 165, 0.35)';
   ctx.fillRect(0, 0, W, H);
 
-  const cw = 590;
-  const ch = 365;
+  const cw = 640;
+  const ch = 415;
   const cx = (W - cw) * 0.5;
   const cy = (H - ch) * 0.5;
 
@@ -1133,28 +1564,48 @@ export function renderVictoryOverlay(ctx, state) {
   ctx.lineWidth = 4.5;
   ctx.stroke();
 
+  const sideDone = SIDE_QUESTS.filter((sq) => state.quests && state.quests[sq.id] === 'done').length;
+  const secFound = (state.foundSecrets && state.foundSecrets.size) || 0;
+  const totalItems = BEACONS.length + SIDE_QUESTS.length + COINS.length + LANDMARKS.length + SECRETS.length;
+  const gotItems = state.litBeacons.size + sideDone + state.collectedCoins.size + state.discovered.size + secFound;
+  const pct = Math.min(100, Math.round((gotItems / totalItems) * 100));
+
   ctx.textAlign = 'center';
   ctx.fillStyle = '#c44b12';
   ctx.font = '900 34px system-ui, -apple-system, sans-serif';
-  ctx.fillText('EMBERVALE SHINES AGAIN!', W * 0.5, cy + 68);
+  ctx.fillText('EMBERVALE SHINES AGAIN!', W * 0.5, cy + 62);
 
   ctx.fillStyle = '#3d2610';
   ctx.font = '700 18px system-ui, -apple-system, sans-serif';
-  ctx.fillText('All 5 Lantern Beacons blaze across the valley!', W * 0.5, cy + 104);
+  ctx.fillText(`All 5 Lantern Beacons lit!  •  Completion: ${pct}%`, W * 0.5, cy + 96);
 
   ctx.fillStyle = 'rgba(238, 218, 174, 0.45)';
-  drawRoundedRect(ctx, cx + 60, cy + 128, cw - 120, 140, 14);
+  drawRoundedRect(ctx, cx + 52, cy + 116, cw - 104, 198, 14);
   ctx.fill();
 
   ctx.fillStyle = '#3d2610';
-  ctx.font = '800 19px system-ui, -apple-system, sans-serif';
-  ctx.fillText(`Time: ${formatTime(state.elapsedSec)}`, W * 0.5, cy + 164);
-  ctx.fillText(`Sun Coins: ${state.collectedCoins.size} / ${COINS.length}`, W * 0.5, cy + 196);
-  ctx.fillText(`Landmarks Discovered: ${state.discovered.size} / ${LANDMARKS.length}`, W * 0.5, cy + 228);
+  ctx.font = '800 18px system-ui, -apple-system, sans-serif';
+  ctx.fillText(`Time: ${formatTime(state.elapsedSec)}`, W * 0.5, cy + 148);
+  ctx.fillText(`Side Quests Completed: ${sideDone} / ${SIDE_QUESTS.length}`, W * 0.5, cy + 178);
+  ctx.fillText(`Sun Coins: ${state.collectedCoins.size} / ${COINS.length}`, W * 0.5, cy + 208);
+  ctx.fillText(`Landmarks Discovered: ${state.discovered.size} / ${LANDMARKS.length}`, W * 0.5, cy + 238);
+  ctx.fillText(`Secrets Uncovered: ${secFound} / ${SECRETS.length}`, W * 0.5, cy + 268);
   ctx.fillStyle = '#b45309';
-  ctx.fillText(`Total Score: ${state.score}`, W * 0.5, cy + 258);
+  ctx.fillText(`Total Score: ${state.score}`, W * 0.5, cy + 298);
 
-  const btn = { id: 'restart', x: W * 0.5 - 140, y: cy + 288, w: 280, h: 52 };
+  const contBtn = { id: 'continue', x: W * 0.5 - 255, y: cy + 334, w: 245, h: 52 };
+  ctx.fillStyle = '#e06b1b';
+  drawRoundedRect(ctx, contBtn.x, contBtn.y, contBtn.w, contBtn.h, 14);
+  ctx.fill();
+  ctx.strokeStyle = '#7c3405';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '900 18px system-ui, -apple-system, sans-serif';
+  ctx.fillText('Continue Free-Roam', contBtn.x + contBtn.w * 0.5, contBtn.y + 33);
+  state.uiButtons.push(contBtn);
+
+  const btn = { id: 'restart', x: W * 0.5 + 15, y: cy + 334, w: 240, h: 52 };
   ctx.fillStyle = '#2d8a68';
   drawRoundedRect(ctx, btn.x, btn.y, btn.w, btn.h, 14);
   ctx.fill();
@@ -1162,8 +1613,7 @@ export function renderVictoryOverlay(ctx, state) {
   ctx.lineWidth = 3;
   ctx.stroke();
   ctx.fillStyle = '#ffffff';
-  ctx.font = '900 20px system-ui, -apple-system, sans-serif';
-  ctx.fillText('Play Again', W * 0.5, btn.y + 33);
+  ctx.fillText('Play Again', btn.x + btn.w * 0.5, btn.y + 33);
   state.uiButtons.push(btn);
 
   ctx.restore();

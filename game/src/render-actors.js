@@ -2,6 +2,7 @@
 // waypoint flags, speed lines, and spark/dust particles.
 
 import { HAZARDS, VILLAGERS } from './world-data.js';
+import { getVillagerQuestMarker } from './systems.js';
 
 export const HERO_SCALE = 1.42;
 export const CART_SCALE = 1.38;
@@ -149,6 +150,28 @@ export function drawHero(ctx, player, timeSec, seated = false) {
   ctx.strokeStyle = '#4a3520';
   ctx.lineWidth = 1.6;
   ctx.strokeRect(lx - 4, ly - 5, 8, 10);
+
+  // Visible golden arc swing when swinging lantern/staff (Space / F)
+  if ((player.swingTimer || 0) > 0) {
+    const t = 1 - player.swingTimer / 0.28;
+    const sdir = player.swingDir || dir;
+    const baseAngle = sdir > 0 ? 0 : Math.PI;
+    const r = 46;
+    ctx.save();
+    ctx.globalAlpha = Math.max(0.15, 1 - t * 0.75);
+    ctx.strokeStyle = '#ffe564';
+    ctx.lineWidth = 9 - t * 5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(0, -18, r, baseAngle - 1.05 + t * 0.35, baseAngle + 1.05 + t * 0.35);
+    ctx.stroke();
+    ctx.strokeStyle = '#fff9cc';
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.arc(0, -18, r + 3, baseAngle - 0.85 + t * 0.35, baseAngle + 0.85 + t * 0.35);
+    ctx.stroke();
+    ctx.restore();
+  }
 
   ctx.restore();
 }
@@ -339,7 +362,7 @@ export function drawSailboat(ctx, boat, player, hasRider, timeSec) {
   ctx.restore();
 }
 
-export function drawVillager(ctx, v, timeSec) {
+export function drawVillager(ctx, v, timeSec, questMarker = null) {
   const bob = Math.sin(timeSec * 2.2 + v.x) * 1.5;
   ctx.save();
   ctx.translate(v.x, v.y - bob);
@@ -373,7 +396,217 @@ export function drawVillager(ctx, v, timeSec) {
   ctx.fill();
   ctx.fillRect(-7, -45, 14, 8);
 
+  // Quest indicator (! or ?)
+  if (questMarker) {
+    const qBob = Math.sin(timeSec * 5) * 2.5;
+    ctx.fillStyle = questMarker === '?' ? '#27ae60' : '#f59e0b';
+    ctx.strokeStyle = '#3b2208';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(0, -56 + qBob, 8.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 12px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(questMarker, 0, -55.5 + qBob);
+  }
+
   ctx.restore();
+}
+
+export function drawWolf(ctx, w, timeSec) {
+  const dir = w.facingX >= 0 ? 1 : -1;
+  const run = w.state === 'chase' || w.state === 'flee';
+  const stride = Math.sin(timeSec * (run ? 16 : 6) + w.phase) * (run ? 6 : 2.5);
+  const bob = Math.abs(Math.cos(timeSec * (run ? 16 : 6) + w.phase)) * (run ? 3 : 1);
+
+  ctx.save();
+  ctx.translate(w.x, w.y - bob);
+  if (w.hitFlash > 0) ctx.globalAlpha = 0.65;
+
+  // Shadow
+  ctx.fillStyle = 'rgba(15, 20, 15, 0.25)';
+  ctx.beginPath();
+  ctx.ellipse(0, 6 + bob, 19, 7, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.scale(dir, 1);
+
+  // Legs
+  ctx.strokeStyle = '#474f59';
+  ctx.lineWidth = 4;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-10, -4);
+  ctx.lineTo(-10 - stride, 6);
+  ctx.moveTo(10, -4);
+  ctx.lineTo(10 + stride, 6);
+  ctx.stroke();
+
+  // Tail
+  ctx.strokeStyle = '#5a6470';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(-16, -12);
+  ctx.quadraticCurveTo(-26, w.state === 'flee' ? -4 : -20, -24, w.state === 'flee' ? 2 : -15);
+  ctx.stroke();
+
+  // Body
+  ctx.fillStyle = w.hitFlash > 0 ? '#ffd0b8' : '#65707d';
+  ctx.strokeStyle = '#2d333b';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.ellipse(0, -11, 18, 10.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Ruff & Head
+  ctx.fillStyle = '#7e8a98';
+  ctx.beginPath();
+  ctx.arc(14, -17, 9.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Snout
+  ctx.fillStyle = '#65707d';
+  ctx.beginPath();
+  ctx.ellipse(23, -15, 6.5, 4.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Ears
+  ctx.fillStyle = '#535d68';
+  ctx.beginPath();
+  ctx.moveTo(9, -24);
+  ctx.lineTo(12, -33);
+  ctx.lineTo(16, -24);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Eye (amber glow)
+  ctx.fillStyle = w.state === 'chase' ? '#ffcf38' : '#1e242b';
+  ctx.beginPath();
+  ctx.arc(17, -18, 2, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+
+  // Status badge (! when chasing, HP pips when damaged)
+  if (w.state === 'chase') {
+    ctx.fillStyle = '#ef4444';
+    ctx.font = '900 14px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('!', w.x, w.y - 38);
+  }
+  if (w.hp < w.maxHp && w.state !== 'flee') {
+    for (let i = 0; i < w.maxHp; i++) {
+      ctx.fillStyle = i < w.hp ? '#ef4444' : 'rgba(40,40,40,0.4)';
+      ctx.fillRect(w.x - 12 + i * 9, w.y - 33, 7, 4);
+    }
+  }
+}
+
+export function drawSheep(ctx, s, timeSec, isLost = false) {
+  const dir = s.facingX >= 0 ? 1 : -1;
+  const graze = Math.sin(timeSec * 2.4 + s.phase) * 1.4;
+  ctx.save();
+  ctx.translate(s.x, s.y);
+
+  ctx.fillStyle = 'rgba(15, 25, 15, 0.2)';
+  ctx.beginPath();
+  ctx.ellipse(0, 5, 14, 5.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.scale(dir, 1);
+
+  // Legs
+  ctx.strokeStyle = '#3d332a';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(-7, -3);
+  ctx.lineTo(-7, 5);
+  ctx.moveTo(7, -3);
+  ctx.lineTo(7, 5);
+  ctx.stroke();
+
+  // Fluffy wool puffs
+  ctx.fillStyle = isLost ? '#fff9e6' : '#f7f4eb';
+  ctx.strokeStyle = '#9e9585';
+  ctx.lineWidth = 1.6;
+  for (const [ox, oy, r] of [[-6, -10, 8], [3, -11, 8.5], [8, -8, 7], [-2, -7, 7.5]]) {
+    ctx.beginPath();
+    ctx.arc(ox, oy, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.beginPath();
+  ctx.ellipse(1, -9, 13, 9, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Red ribbon for Lost Lamb
+  if (isLost) {
+    ctx.fillStyle = '#e84838';
+    ctx.fillRect(8, -14, 4, 8);
+  }
+
+  // Head
+  ctx.fillStyle = '#4a3d32';
+  ctx.beginPath();
+  ctx.ellipse(14, -10 + graze, 6, 5, 0.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(16, -11 + graze, 1.3, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+export function drawAmbientWildlife(ctx, state, cam, timeSec) {
+  // Butterflies
+  for (const b of state.butterflies) {
+    if (b.x < cam.left - 30 || b.x > cam.right + 30 || b.y < cam.top - 30 || b.y > cam.bottom + 30) continue;
+    const flap = Math.abs(Math.sin(timeSec * 12 + b.phase));
+    ctx.save();
+    ctx.translate(b.x, b.y - 12 + Math.sin(timeSec * 4 + b.phase) * 3);
+    ctx.fillStyle = b.color;
+    ctx.beginPath();
+    ctx.ellipse(-3 * flap, 0, 4.2 * (0.35 + flap * 0.65), 3.2, -0.3, 0, Math.PI * 2);
+    ctx.ellipse(3 * flap, 0, 4.2 * (0.35 + flap * 0.65), 3.2, 0.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Jumping fish in Gull Bay & Ember River
+  for (const f of state.fish) {
+    if (f.x < cam.left - 40 || f.x > cam.right + 40 || f.y < cam.top - 40 || f.y > cam.bottom + 40) continue;
+    if (f.timer <= 0 && f.timer > -0.75) {
+      const t = -f.timer / 0.75; // 0..1
+      const arc = Math.sin(t * Math.PI);
+      const fx = f.x + (t - 0.5) * 26;
+      const fy = f.y - arc * 22;
+      // Water splash ring
+      ctx.strokeStyle = `rgba(255, 255, 255, ${(1 - t) * 0.65})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(f.x, f.y + 2, 6 + t * 14, 3 + t * 6, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      // Fish body
+      ctx.save();
+      ctx.translate(fx, fy);
+      ctx.rotate((0.5 - t) * -1.2);
+      ctx.fillStyle = '#9be2ff';
+      ctx.strokeStyle = '#256080';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 7, 3.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
 }
 
 export function drawHazards(ctx, cam, timeSec) {
@@ -456,7 +689,24 @@ export function collectActorRenderables(state, timeSec) {
   const list = [];
 
   for (const v of VILLAGERS) {
-    list.push({ y: v.y, draw: (ctx) => drawVillager(ctx, v, timeSec) });
+    const marker = getVillagerQuestMarker(state, v.id);
+    list.push({ y: v.y, draw: (ctx) => drawVillager(ctx, v, timeSec, marker) });
+  }
+
+  for (const s of state.sheep || []) {
+    list.push({ y: s.y, draw: (ctx) => drawSheep(ctx, s, timeSec, false) });
+  }
+
+  if (state.lostSheep && !state.lostSheep.returned) {
+    list.push({
+      y: state.lostSheep.y,
+      draw: (ctx) => drawSheep(ctx, state.lostSheep, timeSec, true),
+    });
+  }
+
+  for (const w of state.wolves || []) {
+    if (w.state === 'flee' && w.fleeTimer < 14) continue;
+    list.push({ y: w.y, draw: (ctx) => drawWolf(ctx, w, timeSec) });
   }
 
   list.push({
